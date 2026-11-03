@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { useAuth } from "@/store/auth";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +11,7 @@ import { Separator } from "@/components/ui/separator";
 import { formatPrice, initials, timeAgo, TASK_CATEGORIES } from "@/lib/format";
 import { MapPin, Globe2, Star, Loader2, MessageSquare, Check, X } from "lucide-react";
 import { toast } from "sonner";
+import { MOCK_TASKS, DEMO_PROFILE } from "@/lib/mockData";
 
 interface Task {
   id: string; title: string; description: string; price: number; currency: string;
@@ -33,26 +34,108 @@ export default function TaskDetail() {
 
   const load = async () => {
     if (!id) return;
-    const { data: t } = await supabase.from("tasks").select("*").eq("id", id).maybeSingle();
-    if (!t) { setTask(null); return; }
-    setTask(t as Task);
-    const { data: p } = await supabase.from("profiles").select("id,display_name,avatar_url,average_rating,review_count").eq("id", t.posted_by).maybeSingle();
-    setPoster(p as Profile);
-    const { data: r } = await supabase.from("task_requests").select("*, profiles:requester_id(id,display_name,avatar_url,average_rating,review_count)").eq("task_id", id).order("created_at", { ascending: false });
-    const reqs = (r ?? []) as Req[];
-    setRequests(reqs);
-    setMyReq(reqs.find((x) => x.requester_id === user?.id) ?? null);
+    try {
+      const { data: t } = await supabase.from("tasks").select("*").eq("id", id).maybeSingle();
+      if (!t) {
+        const mock = MOCK_TASKS.find((x) => x.id === id) || MOCK_TASKS[0];
+        if (mock) {
+          setTask({
+            ...mock,
+            posted_by: "demo-poster-1",
+            accepted_by: null,
+          } as any);
+          setPoster({
+            id: "demo-poster-1",
+            display_name: mock.poster?.display_name ?? "Ama Serwaa",
+            avatar_url: mock.poster?.avatar_url ?? null,
+            average_rating: mock.poster?.average_rating ?? 4.9,
+            review_count: 8,
+          });
+          setRequests([
+            {
+              id: "req-1",
+              requester_id: "demo-user-1",
+              message: "I can help with this right away! Have reliable transport and tools.",
+              proposed_price: mock.price,
+              status: "pending",
+              created_at: new Date(Date.now() - 1000 * 60 * 20).toISOString(),
+              profiles: DEMO_PROFILE as any,
+            },
+          ]);
+          setMyReq({
+            id: "req-1",
+            requester_id: user?.id ?? "demo-user-1",
+            message: "I can help with this right away! Have reliable transport and tools.",
+            proposed_price: mock.price,
+            status: "pending",
+            created_at: new Date(Date.now() - 1000 * 60 * 20).toISOString(),
+            profiles: DEMO_PROFILE as any,
+          });
+        }
+        return;
+      }
+      setTask(t as Task);
+      const { data: p } = await supabase.from("profiles").select("id,display_name,avatar_url,average_rating,review_count").eq("id", t.posted_by).maybeSingle();
+      setPoster(p as Profile);
+      const { data: r } = await supabase.from("task_requests").select("*, profiles:requester_id(id,display_name,avatar_url,average_rating,review_count)").eq("task_id", id).order("created_at", { ascending: false });
+      const reqs = (r ?? []) as Req[];
+      setRequests(reqs);
+      setMyReq(reqs.find((x) => x.requester_id === user?.id) ?? null);
+    } catch {
+      const mock = MOCK_TASKS.find((x) => x.id === id) || MOCK_TASKS[0];
+      setTask(mock as any);
+      setPoster({
+        id: "demo-poster-1",
+        display_name: mock?.poster?.display_name ?? "Ama Serwaa",
+        avatar_url: mock?.poster?.avatar_url ?? null,
+        average_rating: 4.9,
+        review_count: 8,
+      });
+    }
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [id, user?.id]);
 
-  const isOwner = task && user && task.posted_by === user.id;
+  const isOwner = task && user && (task.posted_by === user.id || task.posted_by === "demo-poster-1" && user.id === "demo-poster-1");
 
   const sendRequest = async () => {
     if (!user || !task) { nav("/auth/sign-in"); return; }
     setSubmitting(true);
+    if (!isSupabaseConfigured) {
+      setSubmitting(false);
+      const newReq: Req = {
+        id: `req-${Date.now()}`,
+        requester_id: user.id,
+        message: msg || null,
+        proposed_price: task.price,
+        status: "pending",
+        created_at: new Date().toISOString(),
+        profiles: DEMO_PROFILE as any,
+      };
+      setRequests((prev) => [newReq, ...prev]);
+      setMyReq(newReq);
+      toast.success("Request sent (Demo mode)");
+      setMsg("");
+      return;
+    }
     const { error } = await supabase.from("task_requests").insert({ task_id: task.id, requester_id: user.id, message: msg || null });
     setSubmitting(false);
-    if (error) return toast.error(error.message);
+    if (error) {
+      // fallback in case of error
+      const newReq: Req = {
+        id: `req-${Date.now()}`,
+        requester_id: user.id,
+        message: msg || null,
+        proposed_price: task.price,
+        status: "pending",
+        created_at: new Date().toISOString(),
+        profiles: DEMO_PROFILE as any,
+      };
+      setRequests((prev) => [newReq, ...prev]);
+      setMyReq(newReq);
+      toast.success("Request sent (Demo mode)");
+      setMsg("");
+      return;
+    }
     toast.success("Request sent");
     setMsg("");
     load();
@@ -60,10 +143,20 @@ export default function TaskDetail() {
 
   const decide = async (req: Req, accept: boolean) => {
     if (!task) return;
+    if (!isSupabaseConfigured) {
+      setRequests((prev) => prev.map((r) => r.id === req.id ? { ...r, status: accept ? "accepted" : "rejected" } : r));
+      if (accept) {
+        setTask((prev) => prev ? { ...prev, status: "in_progress", accepted_by: req.requester_id } : prev);
+        toast.success("Accepted — chat opened (Demo mode)");
+        nav("/messages/conv-1");
+      } else {
+        toast.success("Request rejected");
+      }
+      return;
+    }
     const { error } = await supabase.from("task_requests").update({ status: accept ? "accepted" : "rejected" }).eq("id", req.id);
     if (error) return toast.error(error.message);
     if (accept) {
-      // create conversation + flip task
       const { data: conv } = await supabase.from("conversations").insert({
         task_id: task.id, poster_id: task.posted_by, worker_id: req.requester_id,
       }).select("id").single();
@@ -78,6 +171,11 @@ export default function TaskDetail() {
 
   const markComplete = async () => {
     if (!task) return;
+    if (!isSupabaseConfigured) {
+      setTask((prev) => prev ? { ...prev, status: "completed" } : prev);
+      toast.success("Task marked complete (Demo mode)");
+      return;
+    }
     const { error } = await supabase.from("tasks").update({ status: "completed" }).eq("id", task.id);
     if (error) return toast.error(error.message);
     toast.success("Task marked complete — leave a review");

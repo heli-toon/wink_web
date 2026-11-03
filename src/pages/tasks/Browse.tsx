@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Search, Plus, Compass } from "lucide-react";
 import { TASK_CATEGORIES } from "@/lib/format";
+import { MOCK_TASKS } from "@/lib/mockData";
 
 export default function Browse() {
   const [params, setParams] = useSearchParams();
@@ -34,7 +35,13 @@ export default function Browse() {
       if (type !== "all") qb = qb.eq("type", type as "physical" | "digital");
       const { data, error } = await qb;
       if (!active) return;
-      if (error) { setTasks([]); return; }
+      if (error || !data || data.length === 0) {
+        let fallback = [...MOCK_TASKS];
+        if (category !== "all") fallback = fallback.filter((t) => t.category === category);
+        if (type !== "all") fallback = fallback.filter((t) => t.type === type);
+        setTasks(fallback);
+        return;
+      }
       const mapped = (data ?? []).map((d: any) => ({ ...d, poster: d.profiles })) as TaskCardData[];
       setTasks(mapped);
     })();

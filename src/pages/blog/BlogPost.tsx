@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ArrowLeft } from "lucide-react";
+import { MOCK_BLOG_POSTS } from "@/lib/mockData";
 
 interface Post { id: string; title: string; content: string; cover_url: string | null; published_at: string | null; excerpt: string | null; }
 
@@ -11,8 +12,18 @@ export default function BlogPost() {
   const [post, setPost] = useState<Post | null | undefined>(undefined);
   useEffect(() => {
     (async () => {
-      const { data } = await supabase.from("blog_posts").select("id,title,content,cover_url,published_at,excerpt").eq("slug", slug).eq("published", true).maybeSingle();
-      setPost((data as Post) ?? null);
+      try {
+        const { data } = await supabase.from("blog_posts").select("id,title,content,cover_url,published_at,excerpt").eq("slug", slug).eq("published", true).maybeSingle();
+        if (!data) {
+          const mock = MOCK_BLOG_POSTS.find((p) => p.slug === slug);
+          setPost(mock ?? null);
+        } else {
+          setPost(data as Post);
+        }
+      } catch {
+        const mock = MOCK_BLOG_POSTS.find((p) => p.slug === slug);
+        setPost(mock ?? null);
+      }
     })();
   }, [slug]);
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { useAuth } from "@/store/auth";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { initials, timeAgo } from "@/lib/format";
 import { Star, Edit3, Check } from "lucide-react";
 import { toast } from "sonner";
+import { DEMO_PROFILE, MOCK_REVIEWS } from "@/lib/mockData";
 
 interface Profile { id: string; display_name: string | null; username: string | null; avatar_url: string | null; bio: string | null; location_label: string | null; average_rating: number | null; review_count: number | null; }
 interface Review { id: string; rating: number; comment: string | null; created_at: string; reviewer_id: string; reviewer?: { display_name: string | null; avatar_url: string | null } | null; }
@@ -28,16 +29,31 @@ export default function Profile() {
   useEffect(() => {
     if (!id) return;
     (async () => {
-      const { data } = await supabase.from("profiles").select("*").eq("id", id).maybeSingle();
-      setP(data as Profile);
-      if (data) setForm({ display_name: data.display_name ?? "", bio: data.bio ?? "", location_label: data.location_label ?? "" });
-      const { data: rv } = await supabase.from("reviews").select("*, reviewer:reviewer_id(display_name,avatar_url)").eq("reviewee_id", id).order("created_at", { ascending: false }).limit(20);
-      setReviews((rv ?? []) as any);
+      try {
+        const { data } = await supabase.from("profiles").select("*").eq("id", id).maybeSingle();
+        const prof = data || (id === user?.id ? (me || DEMO_PROFILE) : DEMO_PROFILE);
+        setP(prof as Profile);
+        if (prof) setForm({ display_name: prof.display_name ?? "", bio: prof.bio ?? "", location_label: prof.location_label ?? "" });
+        const { data: rv } = await supabase.from("reviews").select("*, reviewer:reviewer_id(display_name,avatar_url)").eq("reviewee_id", id).order("created_at", { ascending: false }).limit(20);
+        setReviews((rv && rv.length > 0) ? (rv as any) : MOCK_REVIEWS);
+      } catch {
+        const prof = id === user?.id ? (me || DEMO_PROFILE) : DEMO_PROFILE;
+        setP(prof as Profile);
+        if (prof) setForm({ display_name: prof.display_name ?? "", bio: prof.bio ?? "", location_label: prof.location_label ?? "" });
+        setReviews(MOCK_REVIEWS);
+      }
     })();
-  }, [id]);
+  }, [id, user?.id, me]);
 
   const save = async () => {
     if (!user) return;
+    if (!isSupabaseConfigured) {
+      toast.success("Profile saved (Demo mode)");
+      setP((prev) => prev ? { ...prev, ...form } : prev);
+      if (me) setProfile({ ...me, display_name: form.display_name });
+      setEditing(false);
+      return;
+    }
     const { error } = await supabase.from("profiles").update(form).eq("id", user.id);
     if (error) return toast.error(error.message);
     toast.success("Profile saved");

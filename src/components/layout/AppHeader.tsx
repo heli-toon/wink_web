@@ -9,9 +9,16 @@ import { initials } from "@/lib/format";
 import { useNavigate, NavLink } from "react-router-dom";
 
 export const AppHeader = () => {
-  const { profile, user, isAdmin } = useAuth();
+  const { profile, user, isAdmin, reset } = useAuth();
   const nav = useNavigate();
-  const signOut = async () => { await supabase.auth.signOut(); nav("/"); };
+  const signOut = async () => {
+    localStorage.removeItem("wink_demo_session");
+    try {
+      await supabase.auth.signOut();
+    } catch {}
+    reset();
+    nav("/");
+  };
 
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-border bg-background/80 px-3 backdrop-blur">

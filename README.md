@@ -1,3 +1,3 @@
-# Welcome to your Lovable project
+# WINK
 
-TODO: Document your project here
+

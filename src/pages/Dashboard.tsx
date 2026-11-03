@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Plus, ListTodo, Briefcase, Star, Wallet } from "lucide-react";
+import { MOCK_TASKS } from "@/lib/mockData";
 
 export default function Dashboard() {
   const { user, profile } = useAuth();
@@ -23,8 +24,20 @@ export default function Dashboard() {
         supabase.from("tasks").select(sel).eq("posted_by", user.id).order("created_at", { ascending: false }),
         supabase.from("tasks").select(sel).eq("accepted_by", user.id).order("created_at", { ascending: false }),
       ]);
-      setPosted(((a ?? []) as any).map((d: any) => ({ ...d, poster: d.profiles })));
-      setWorking(((b ?? []) as any).map((d: any) => ({ ...d, poster: d.profiles })));
+      const postedList = ((a ?? []) as any).map((d: any) => ({ ...d, poster: d.profiles }));
+      const workingList = ((b ?? []) as any).map((d: any) => ({ ...d, poster: d.profiles }));
+
+      if (postedList.length === 0 && (!a || localStorage.getItem("wink_demo_session") === "true")) {
+        setPosted(MOCK_TASKS.slice(0, 2));
+      } else {
+        setPosted(postedList);
+      }
+
+      if (workingList.length === 0 && (!b || localStorage.getItem("wink_demo_session") === "true")) {
+        setWorking(MOCK_TASKS.slice(2, 4));
+      } else {
+        setWorking(workingList);
+      }
     })();
   }, [user]);
 

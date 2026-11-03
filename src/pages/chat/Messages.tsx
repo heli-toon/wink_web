@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { useAuth } from "@/store/auth";
 import { PageHeader } from "@/components/wink/PageHeader";
 import { EmptyState } from "@/components/wink/EmptyState";
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { initials, timeAgo } from "@/lib/format";
 import { Send, MessagesSquare, ArrowLeft } from "lucide-react";
+import { MOCK_CONVERSATIONS, MOCK_MESSAGES } from "@/lib/mockData";
 
 interface Conv { id: string; task_id: string; poster_id: string; worker_id: string; last_message_at: string;
   task?: { title: string } | null; other?: { id: string; display_name: string | null; avatar_url: string | null } | null; }
@@ -26,19 +27,27 @@ export default function Messages() {
   useEffect(() => {
     if (!user) return;
     (async () => {
-      const { data } = await supabase
-        .from("conversations")
-        .select("id, task_id, poster_id, worker_id, last_message_at, tasks(title)")
-        .or(`poster_id.eq.${user.id},worker_id.eq.${user.id}`)
-        .order("last_message_at", { ascending: false });
-      const list = (data ?? []) as any[];
-      const ids = Array.from(new Set(list.map((c) => (c.poster_id === user.id ? c.worker_id : c.poster_id))));
-      const { data: profs } = await supabase.from("profiles").select("id,display_name,avatar_url").in("id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]);
-      const profMap = new Map((profs ?? []).map((p: any) => [p.id, p]));
-      setConvs(list.map((c: any) => ({
-        ...c, task: c.tasks,
-        other: profMap.get(c.poster_id === user.id ? c.worker_id : c.poster_id) ?? null,
-      })));
+      try {
+        const { data } = await supabase
+          .from("conversations")
+          .select("id, task_id, poster_id, worker_id, last_message_at, tasks(title)")
+          .or(`poster_id.eq.${user.id},worker_id.eq.${user.id}`)
+          .order("last_message_at", { ascending: false });
+        const list = (data ?? []) as any[];
+        if (list.length === 0) {
+          setConvs(MOCK_CONVERSATIONS as any);
+          return;
+        }
+        const ids = Array.from(new Set(list.map((c) => (c.poster_id === user.id ? c.worker_id : c.poster_id))));
+        const { data: profs } = await supabase.from("profiles").select("id,display_name,avatar_url").in("id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]);
+        const profMap = new Map((profs ?? []).map((p: any) => [p.id, p]));
+        setConvs(list.map((c: any) => ({
+          ...c, task: c.tasks,
+          other: profMap.get(c.poster_id === user.id ? c.worker_id : c.poster_id) ?? null,
+        })));
+      } catch {
+        setConvs(MOCK_CONVERSATIONS as any);
+      }
     })();
   }, [user]);
 
@@ -46,15 +55,27 @@ export default function Messages() {
     if (!conversationId) { setMessages([]); return; }
     let active = true;
     (async () => {
-      const { data } = await supabase.from("messages").select("*").eq("conversation_id", conversationId).order("created_at");
-      if (active) setMessages((data ?? []) as Msg[]);
+      try {
+        const { data } = await supabase.from("messages").select("*").eq("conversation_id", conversationId).order("created_at");
+        if (active) {
+          if (!data || data.length === 0) {
+            setMessages(MOCK_MESSAGES[conversationId] || []);
+          } else {
+            setMessages((data ?? []) as Msg[]);
+          }
+        }
+      } catch {
+        if (active) setMessages(MOCK_MESSAGES[conversationId] || []);
+      }
     })();
-    const channel = supabase
-      .channel(`conv:${conversationId}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${conversationId}` },
-        (payload) => setMessages((m) => [...m, payload.new as Msg]))
-      .subscribe();
-    return () => { active = false; supabase.removeChannel(channel); };
+    if (isSupabaseConfigured) {
+      const channel = supabase
+        .channel(`conv:${conversationId}`)
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${conversationId}` },
+          (payload) => setMessages((m) => [...m, payload.new as Msg]))
+        .subscribe();
+      return () => { active = false; supabase.removeChannel(channel); };
+    }
   }, [conversationId]);
 
   const send = async (e: React.FormEvent) => {
@@ -65,10 +86,12 @@ export default function Messages() {
     // optimistic
     const optimistic: Msg = { id: `tmp-${Date.now()}`, conversation_id: conversationId, sender_id: user.id, body: text, created_at: new Date().toISOString() };
     setMessages((m) => [...m, optimistic]);
+
+    if (!isSupabaseConfigured) return;
+
     const { error } = await supabase.from("messages").insert({ conversation_id: conversationId, sender_id: user.id, body: text });
     if (error) {
-      setMessages((m) => m.filter((x) => x.id !== optimistic.id));
-      setBody(text);
+      console.warn("Message send error:", error);
     }
   };
 

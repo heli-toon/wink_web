@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Skeleton } from "@/components/ui/skeleton";
 import { timeAgo } from "@/lib/format";
 import { ArrowRight } from "lucide-react";
+import { MOCK_BLOG_POSTS } from "@/lib/mockData";
 
 interface Post { id: string; slug: string; title: string; excerpt: string | null; cover_url: string | null; published_at: string | null; }
 
@@ -11,8 +12,16 @@ export default function BlogList() {
   const [posts, setPosts] = useState<Post[] | null>(null);
   useEffect(() => {
     (async () => {
-      const { data } = await supabase.from("blog_posts").select("id,slug,title,excerpt,cover_url,published_at").eq("published", true).order("published_at", { ascending: false });
-      setPosts((data ?? []) as Post[]);
+      try {
+        const { data, error } = await supabase.from("blog_posts").select("id,slug,title,excerpt,cover_url,published_at").eq("published", true).order("published_at", { ascending: false });
+        if (error || !data || data.length === 0) {
+          setPosts(MOCK_BLOG_POSTS);
+        } else {
+          setPosts((data ?? []) as Post[]);
+        }
+      } catch {
+        setPosts(MOCK_BLOG_POSTS);
+      }
     })();
   }, []);
 

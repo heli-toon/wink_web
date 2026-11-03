@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { useAuth } from "@/store/auth";
 import { PageHeader } from "@/components/wink/PageHeader";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { TASK_CATEGORIES } from "@/lib/format";
 import { toast } from "sonner";
 import { Loader2, MapPin, Globe2 } from "lucide-react";
+import { MOCK_TASKS } from "@/lib/mockData";
 
 const schema = z.object({
   title: z.string().min(5, "Min 5 characters").max(120),
@@ -41,6 +42,32 @@ export default function NewTask() {
   const onSubmit = async (vals: FormVals) => {
     if (!user) return;
     setLoading(true);
+
+    if (!isSupabaseConfigured) {
+      setLoading(false);
+      const newMockId = `task-${Date.now()}`;
+      MOCK_TASKS.unshift({
+        id: newMockId,
+        title: vals.title,
+        description: vals.description,
+        category: vals.category,
+        type: vals.type,
+        price: vals.price,
+        currency: "GHS",
+        location_label: vals.type === "physical" ? vals.location_label || null : null,
+        status: "open",
+        created_at: new Date().toISOString(),
+        poster: {
+          display_name: user?.user_metadata?.full_name || "Kofi Mensah",
+          avatar_url: null,
+          average_rating: 5.0,
+        },
+      });
+      toast.success("Task posted (Demo mode)");
+      nav(`/tasks/${newMockId}`);
+      return;
+    }
+
     const { data, error } = await supabase.from("tasks").insert({
       posted_by: user.id,
       title: vals.title,
@@ -53,7 +80,10 @@ export default function NewTask() {
       radius_km: vals.type === "physical" ? vals.radius_km ?? 5 : null,
     }).select("id").single();
     setLoading(false);
-    if (error) return toast.error(error.message);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
     toast.success("Task posted");
     nav(`/tasks/${data.id}`);
   };

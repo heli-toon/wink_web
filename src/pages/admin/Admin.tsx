@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/wink/PageHeader";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
+import { MOCK_TASKS, MOCK_BLOG_POSTS, DEMO_PROFILE } from "@/lib/mockData";
 
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
@@ -20,20 +21,34 @@ export default function Admin() {
   const [editing, setEditing] = useState<any>({ slug: "", title: "", excerpt: "", content: "", cover_url: "", published: false });
 
   const refresh = async () => {
-    const [u, t, p] = await Promise.all([
-      supabase.from("profiles").select("id,display_name,username,average_rating,review_count,created_at").order("created_at", { ascending: false }).limit(50),
-      supabase.from("tasks").select("id,title,status,price,created_at,posted_by").order("created_at", { ascending: false }).limit(50),
-      supabase.from("blog_posts").select("*").order("created_at", { ascending: false }),
-    ]);
-    setUsers(u.data ?? []);
-    setTasks(t.data ?? []);
-    setPosts(p.data ?? []);
+    try {
+      const [u, t, p] = await Promise.all([
+        supabase.from("profiles").select("id,display_name,username,average_rating,review_count,created_at").order("created_at", { ascending: false }).limit(50),
+        supabase.from("tasks").select("id,title,status,price,created_at,posted_by").order("created_at", { ascending: false }).limit(50),
+        supabase.from("blog_posts").select("*").order("created_at", { ascending: false }),
+      ]);
+      setUsers((u.data && u.data.length > 0) ? u.data : [DEMO_PROFILE]);
+      setTasks((t.data && t.data.length > 0) ? t.data : MOCK_TASKS);
+      setPosts((p.data && p.data.length > 0) ? p.data : MOCK_BLOG_POSTS);
+    } catch {
+      setUsers([DEMO_PROFILE]);
+      setTasks(MOCK_TASKS);
+      setPosts(MOCK_BLOG_POSTS);
+    }
   };
   useEffect(() => { refresh(); }, []);
 
   const savePost = async () => {
     const payload = { ...editing, slug: editing.slug || slugify(editing.title), published_at: editing.published ? new Date().toISOString() : null };
     if (!payload.title || !payload.content) return toast.error("Title and content required");
+
+    if (!isSupabaseConfigured) {
+      toast.success("Post saved (Demo mode)");
+      setPosts((prev) => [{ ...payload, id: editing.id || `post-${Date.now()}` }, ...(prev ?? [])]);
+      setEditing({ slug: "", title: "", excerpt: "", content: "", cover_url: "", published: false });
+      return;
+    }
+
     const { error } = editing.id
       ? await supabase.from("blog_posts").update(payload).eq("id", editing.id)
       : await supabase.from("blog_posts").insert(payload);

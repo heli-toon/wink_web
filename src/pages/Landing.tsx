@@ -1,9 +1,23 @@
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Sparkles, MapPin, Globe2, MessageSquare, Star, ArrowRight, ShieldCheck, Wallet, Zap } from "lucide-react";
 import { TASK_CATEGORIES } from "@/lib/format";
+import { useAuth } from "@/store/auth";
+import { DEMO_USER, DEMO_PROFILE } from "@/lib/mockData";
 
 export default function Landing() {
+  const nav = useNavigate();
+  const { setSession, setProfile, setIsAdmin, setLoading } = useAuth();
+
+  const enterDemo = () => {
+    localStorage.setItem("wink_demo_session", "true");
+    setSession({ user: DEMO_USER, access_token: "demo-token" } as any);
+    setProfile(DEMO_PROFILE);
+    setIsAdmin(true);
+    setLoading(false);
+    nav("/dashboard");
+  };
+
   return (
     <div className="min-h-screen bg-background">
       {/* Nav */}
@@ -19,6 +33,9 @@ export default function Landing() {
             <a href="#how" className="text-muted-foreground hover:text-foreground">How it works</a>
           </nav>
           <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={enterDemo} className="border-primary/40 bg-primary/5 text-primary hover:bg-primary/10">
+              <Sparkles className="mr-1 h-3.5 w-3.5" /> Demo Mode
+            </Button>
             <Button variant="ghost" asChild><Link to="/auth/sign-in">Sign in</Link></Button>
             <Button asChild><Link to="/auth/sign-up">Get started</Link></Button>
           </div>
