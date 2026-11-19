@@ -96,7 +96,7 @@ export default function SignUp() {
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
               <FormField control={form.control} name="display_name" render={({ field }) => (
-                <FormItem><FormLabel>Display name</FormLabel><FormControl><Input placeholder="Kofi Mensah" autoComplete="name" {...field} /></FormControl><FormMessage /></FormItem>
+                <FormItem><FormLabel>Full Name or Business Name</FormLabel><FormControl><Input placeholder="e.g. Alex Quaye" autoComplete="name" {...field} /></FormControl><FormMessage /></FormItem>
               )}/>
               <FormField control={form.control} name="email" render={({ field }) => (
                 <FormItem><FormLabel>Email</FormLabel><FormControl><Input type="email" placeholder="you@example.com" autoComplete="email" {...field} /></FormControl><FormMessage /></FormItem>

@@ -129,15 +129,44 @@
 
 @layer base {
   * { @apply border-border; }
-  html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+  }
+  ::selection {
+    background-color: hsl(224 82% 56% / 0.18);
+    color: hsl(222 47% 11%);
+  }
+  .dark ::selection {
+    background-color: hsl(220 95% 70% / 0.25);
+    color: hsl(210 40% 98%);
+  }
   body {
     @apply bg-background text-foreground;
     font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
     font-feature-settings: "ss01", "cv11";
+    caret-color: hsl(var(--primary));
   }
-  h1, h2, h3, .font-display {
+  h1, h2, h3, h4, .font-display {
     font-family: 'Syne', 'Plus Jakarta Sans', system-ui, sans-serif;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.025em;
+  }
+
+  /* Custom subtle scrollbars */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: hsl(var(--muted-foreground) / 0.25);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: hsl(var(--muted-foreground) / 0.4);
   }
 }
 
@@ -148,12 +177,6 @@
   .shadow-glow         { box-shadow: var(--shadow-glow); }
   .shadow-elegant      { box-shadow: var(--shadow-md); }
   .shadow-floating     { box-shadow: var(--shadow-lg); }
-  .text-gradient {
-    background: var(--gradient-primary);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
   .transition-base   { transition: all var(--transition-base); }
   .transition-spring { transition: all var(--transition-spring); }
 }
