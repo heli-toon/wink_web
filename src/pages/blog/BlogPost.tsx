@@ -1,30 +1,28 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { api } from "@/lib/api";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ArrowLeft } from "lucide-react";
-import { MOCK_BLOG_POSTS } from "@/lib/mockData";
 
-interface Post { id: string; title: string; content: string; cover_url: string | null; published_at: string | null; excerpt: string | null; }
+interface Post {
+  id: string;
+  title: string;
+  content: string;
+  cover_url: string | null;
+  published_at: string | null;
+  excerpt: string | null;
+}
 
 export default function BlogPost() {
   const { slug } = useParams();
   const [post, setPost] = useState<Post | null | undefined>(undefined);
+
   useEffect(() => {
-    (async () => {
-      try {
-        const { data } = await supabase.from("blog_posts").select("id,title,content,cover_url,published_at,excerpt").eq("slug", slug).eq("published", true).maybeSingle();
-        if (!data) {
-          const mock = MOCK_BLOG_POSTS.find((p) => p.slug === slug);
-          setPost(mock ?? null);
-        } else {
-          setPost(data as Post);
-        }
-      } catch {
-        const mock = MOCK_BLOG_POSTS.find((p) => p.slug === slug);
-        setPost(mock ?? null);
-      }
-    })();
+    if (!slug) return;
+    api
+      .get<Post>(`/blog/${slug}`)
+      .then((data) => setPost(data))
+      .catch(() => setPost(null));
   }, [slug]);
 
   if (post === undefined) return <div className="container py-10"><Skeleton className="h-96 rounded-2xl" /></div>;

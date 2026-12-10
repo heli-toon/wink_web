@@ -23,10 +23,16 @@ export const TaskCard = ({ t }: { t: TaskCardData }) => {
 
   const statusBadge = () => {
     switch (t.status) {
+      case "awaiting_payment":
+        return <Badge variant="secondary" className="bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20 text-[11px] font-medium">Awaiting Payment</Badge>;
       case "in_progress":
         return <Badge variant="secondary" className="bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20 text-[11px] font-medium">In Progress</Badge>;
+      case "submitted_for_review":
+        return <Badge variant="secondary" className="bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20 text-[11px] font-medium">In Review</Badge>;
       case "completed":
         return <Badge variant="secondary" className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20 text-[11px] font-medium">Completed</Badge>;
+      case "disputed":
+        return <Badge variant="secondary" className="bg-destructive/10 text-destructive text-[11px] font-medium">Disputed</Badge>;
       case "cancelled":
         return <Badge variant="secondary" className="bg-destructive/10 text-destructive text-[11px] font-medium">Cancelled</Badge>;
       default:

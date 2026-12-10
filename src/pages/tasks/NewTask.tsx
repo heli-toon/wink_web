@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
+import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 import { PageHeader } from "@/components/wink/PageHeader";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
@@ -15,15 +15,15 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import { TASK_CATEGORIES } from "@/lib/format";
 import { toast } from "sonner";
-import { Loader2, MapPin, Globe2, ShieldCheck, Info } from "lucide-react";
-import { MOCK_TASKS } from "@/lib/mockData";
+import { Loader2, MapPin, Globe2, ShieldCheck } from "lucide-react";
 
 const schema = z.object({
   title: z.string().min(5, "Title must be at least 5 characters").max(120, "Title is too long"),
   description: z.string().min(20, "Please provide more details on the scope of work (minimum 20 characters)"),
   category: z.string().min(1, "Please select a category"),
   type: z.enum(["physical", "digital"]),
-  price: z.coerce.number().min(10, "Minimum budget is 10"),
+  currency: z.enum(["GHS", "USD"]),
+  price: z.coerce.number().min(1, "Minimum budget is 1"),
   location_label: z.string().optional(),
   radius_km: z.coerce.number().min(0.5).max(50).optional(),
 });
@@ -40,65 +40,36 @@ export default function NewTask() {
       description: "",
       category: "handyman",
       type: "physical",
+      currency: "GHS",
       price: 250,
       radius_km: 10,
       location_label: "",
     },
   });
   const type = form.watch("type");
+  const currency = form.watch("currency");
 
   const onSubmit = async (vals: FormVals) => {
     if (!user) return;
     setLoading(true);
-
-    if (!isSupabaseConfigured) {
-      setLoading(false);
-      const newMockId = `task-${Date.now()}`;
-      MOCK_TASKS.unshift({
-        id: newMockId,
+    try {
+      const created = await api.post<{ id: string }>("/tasks", {
         title: vals.title,
         description: vals.description,
         category: vals.category,
         type: vals.type,
+        currency: vals.currency,
         price: vals.price,
-        currency: "GHS",
-        location_label: vals.type === "physical" ? vals.location_label || null : null,
-        status: "open",
-        created_at: new Date().toISOString(),
-        poster: {
-          display_name: user?.user_metadata?.full_name || "Demo User",
-          avatar_url: null,
-          average_rating: 5.0,
-        },
+        locationLabel: vals.type === "physical" ? vals.location_label || null : null,
+        radiusKm: vals.type === "physical" ? vals.radius_km ?? 10 : null,
       });
-      toast.success("Task published successfully (Demo mode)");
-      nav(`/tasks/${newMockId}`);
-      return;
+      toast.success("Task published successfully");
+      nav(`/tasks/${created.id}`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to publish task");
+    } finally {
+      setLoading(false);
     }
-
-    const { data, error } = await supabase
-      .from("tasks")
-      .insert({
-        posted_by: user.id,
-        title: vals.title,
-        description: vals.description,
-        category: vals.category,
-        type: vals.type,
-        price: vals.price,
-        currency: "GHS",
-        location_label: vals.type === "physical" ? vals.location_label || null : null,
-        radius_km: vals.type === "physical" ? vals.radius_km ?? 10 : null,
-      })
-      .select("id")
-      .single();
-
-    setLoading(false);
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-    toast.success("Task published successfully");
-    nav(`/tasks/${data.id}`);
   };
 
   return (
@@ -113,7 +84,6 @@ export default function NewTask() {
             onSubmit={form.handleSubmit(onSubmit)}
             className="space-y-7 rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-8"
           >
-            {/* Task Type Selection */}
             <FormField
               control={form.control}
               name="type"
@@ -166,7 +136,6 @@ export default function NewTask() {
               )}
             />
 
-            {/* Task Title */}
             <FormField
               control={form.control}
               name="title"
@@ -192,14 +161,13 @@ export default function NewTask() {
               )}
             />
 
-            {/* Category and Price */}
-            <div className="grid gap-5 sm:grid-cols-2">
+            <div className="grid gap-5 sm:grid-cols-3">
               <FormField
                 control={form.control}
                 name="category"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel className="text-sm font-semibold">Specialization Category</FormLabel>
+                    <FormLabel className="text-sm font-semibold">Category</FormLabel>
                     <Select value={field.value} onValueChange={field.onChange}>
                       <FormControl>
                         <SelectTrigger className="bg-background">
@@ -221,29 +189,47 @@ export default function NewTask() {
 
               <FormField
                 control={form.control}
+                name="currency"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="text-sm font-semibold">Currency</FormLabel>
+                    <Select value={field.value} onValueChange={field.onChange}>
+                      <FormControl>
+                        <SelectTrigger className="bg-background">
+                          <SelectValue />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="GHS">GHS (GH₵)</SelectItem>
+                        <SelectItem value="USD">USD ($)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
                 name="price"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel className="text-sm font-semibold">Target Budget (GHS)</FormLabel>
+                    <FormLabel className="text-sm font-semibold">Target Budget ({currency})</FormLabel>
                     <FormControl>
                       <Input
                         type="number"
-                        min={10}
+                        min={1}
                         step={5}
                         className="bg-background font-semibold"
                         {...field}
                       />
                     </FormControl>
-                    <FormDescription className="text-xs">
-                      Applicants may counter with custom bids.
-                    </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
               />
             </div>
 
-            {/* Location (for physical tasks) */}
             {type === "physical" && (
               <div className="grid gap-5 sm:grid-cols-2 animate-fade-in">
                 <FormField
@@ -289,7 +275,6 @@ export default function NewTask() {
               </div>
             )}
 
-            {/* Task Description */}
             <FormField
               control={form.control}
               name="description"
@@ -309,11 +294,10 @@ export default function NewTask() {
               )}
             />
 
-            {/* Escrow Assurance Banner */}
             <div className="flex items-start gap-3 rounded-xl border border-primary/20 bg-primary/5 p-4 text-xs text-foreground/90">
               <ShieldCheck className="h-5 w-5 text-primary shrink-0 mt-0.5" />
               <div>
-                <strong className="font-semibold text-foreground">Zero Risk Guarantee:</strong> Posting is free. Once you accept a specialist's bid, funds are locked in secure Paystack escrow. Payment is released to the worker only after you review and approve the finished job.
+                <strong className="font-semibold text-foreground">Zero Risk Guarantee:</strong> Posting is free. Once you accept a specialist's bid, funds are locked in secure Paystack escrow. Payment is released to the worker only after you approve the finished job (or 72 hours after submission if undisputed).
               </div>
             </div>
 

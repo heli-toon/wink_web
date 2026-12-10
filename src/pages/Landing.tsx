@@ -20,22 +20,9 @@ import {
   Briefcase
 } from "lucide-react";
 import { TASK_CATEGORIES } from "@/lib/format";
-import { useAuth } from "@/store/auth";
-import { DEMO_USER, DEMO_PROFILE } from "@/lib/mockData";
 
 export default function Landing() {
-  const nav = useNavigate();
-  const { setSession, setProfile, setIsAdmin, setLoading } = useAuth();
   const [activeWorkflow, setActiveWorkflow] = useState<"client" | "worker">("client");
-
-  const enterDemo = () => {
-    localStorage.setItem("wink_demo_session", "true");
-    setSession({ user: DEMO_USER, access_token: "demo-token" } as any);
-    setProfile(DEMO_PROFILE);
-    setIsAdmin(true);
-    setLoading(false);
-    nav("/dashboard");
-  };
 
   const tradeHighlights = [
     {
@@ -93,16 +80,7 @@ export default function Landing() {
           </nav>
 
           <div className="flex items-center gap-2.5">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={enterDemo}
-              className="border-primary/30 bg-primary/5 text-primary hover:bg-primary/10 transition-colors"
-            >
-              <Sparkles className="mr-1.5 h-3.5 w-3.5 text-primary" />
-              Demo Mode
-            </Button>
-            <Button variant="ghost" size="sm" asChild className="hidden sm:inline-flex">
+            <Button variant="ghost" size="sm" asChild>
               <Link to="/auth/sign-in">Sign in</Link>
             </Button>
             <Button size="sm" asChild className="shadow-sm">

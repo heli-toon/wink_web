@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { api } from "@/lib/api";
 import { TaskCard, type TaskCardData } from "@/components/wink/TaskCard";
 import { PageHeader } from "@/components/wink/PageHeader";
 import { EmptyState } from "@/components/wink/EmptyState";
@@ -8,9 +8,16 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Search, Plus, Compass, X, SlidersHorizontal, ArrowUpDown } from "lucide-react";
+import { Search, Plus, Compass, X, ArrowUpDown } from "lucide-react";
 import { TASK_CATEGORIES } from "@/lib/format";
-import { MOCK_TASKS } from "@/lib/mockData";
+import { toast } from "sonner";
+
+interface TasksListResponse {
+  items: TaskCardData[];
+  total: number;
+  page: number;
+  limit: number;
+}
 
 export default function Browse() {
   const [params, setParams] = useSearchParams();
@@ -25,46 +32,37 @@ export default function Browse() {
   useEffect(() => {
     let active = true;
     setTasks(null);
-    (async () => {
-      let qb = supabase
-        .from("tasks")
-        .select("id,title,description,price,currency,type,category,location_label,status,created_at, posted_by, profiles:posted_by(display_name,avatar_url,average_rating)")
-        .eq("status", "open")
-        .order("created_at", { ascending: false })
-        .limit(50);
-      if (category !== "all") qb = qb.eq("category", category);
-      if (type !== "all") qb = qb.eq("type", type as "physical" | "digital");
-      const { data, error } = await qb;
-      if (!active) return;
-      if (error || !data || data.length === 0) {
-        let fallback = [...MOCK_TASKS];
-        if (category !== "all") fallback = fallback.filter((t) => t.category === category);
-        if (type !== "all") fallback = fallback.filter((t) => t.type === type);
-        setTasks(fallback);
-        return;
-      }
-      const mapped = (data ?? []).map((d: any) => ({ ...d, poster: d.profiles })) as TaskCardData[];
-      setTasks(mapped);
-    })();
-    return () => { active = false; };
-  }, [category, type]);
+    const qs = new URLSearchParams();
+    qs.set("status", "open");
+    qs.set("limit", "50");
+    qs.set("sort", sortBy);
+    if (category !== "all") qs.set("category", category);
+    if (type !== "all") qs.set("type", type);
+
+    api
+      .get<TasksListResponse>(`/tasks?${qs.toString()}`)
+      .then((res) => {
+        if (active) setTasks(res.items);
+      })
+      .catch((err) => {
+        if (!active) return;
+        toast.error(err instanceof Error ? err.message : "Failed to load tasks");
+        setTasks([]);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [category, type, sortBy]);
 
   const filtered = useMemo(() => {
     if (!tasks) return null;
-    let list = [...tasks];
     const s = q.trim().toLowerCase();
-    if (s) {
-      list = list.filter((t) => t.title.toLowerCase().includes(s) || t.description.toLowerCase().includes(s));
-    }
-    if (sortBy === "price_high") {
-      list.sort((a, b) => Number(b.price) - Number(a.price));
-    } else if (sortBy === "price_low") {
-      list.sort((a, b) => Number(a.price) - Number(b.price));
-    } else {
-      list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-    }
-    return list;
-  }, [tasks, q, sortBy]);
+    if (!s) return tasks;
+    return tasks.filter(
+      (t) => t.title.toLowerCase().includes(s) || t.description.toLowerCase().includes(s),
+    );
+  }, [tasks, q]);
 
   const setFilter = (k: string, v: string) => {
     const next = new URLSearchParams(params);
@@ -92,10 +90,8 @@ export default function Browse() {
       />
 
       <div className="px-4 md:px-8 space-y-6">
-        {/* Filter Toolbar */}
         <div className="rounded-2xl border border-border bg-card p-4 shadow-sm space-y-3.5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            {/* Search Input */}
             <div className="relative flex-1">
               <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -115,7 +111,6 @@ export default function Browse() {
               )}
             </div>
 
-            {/* Category Select */}
             <Select value={category} onValueChange={(v) => setFilter("category", v)}>
               <SelectTrigger className="w-full sm:w-[190px] bg-background">
                 <SelectValue placeholder="All Categories" />
@@ -130,7 +125,6 @@ export default function Browse() {
               </SelectContent>
             </Select>
 
-            {/* Sort Order */}
             <Select value={sortBy} onValueChange={(v: "newest" | "price_high" | "price_low") => setSortBy(v)}>
               <SelectTrigger className="w-full sm:w-[170px] bg-background">
                 <div className="flex items-center gap-1.5">
@@ -146,7 +140,6 @@ export default function Browse() {
             </Select>
           </div>
 
-          {/* Quick Segmented Type Filter */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border/70 text-xs">
             <div className="flex items-center gap-1.5">
               <span className="font-medium text-muted-foreground mr-1">Scope:</span>
@@ -198,7 +191,6 @@ export default function Browse() {
           </div>
         </div>
 
-        {/* Results Counter */}
         <div className="flex items-center justify-between text-xs text-muted-foreground font-medium">
           <div>
             {filtered !== null && (
@@ -212,7 +204,6 @@ export default function Browse() {
           </div>
         </div>
 
-        {/* Grid of Tasks */}
         <div className="grid gap-4 pb-14 md:grid-cols-2">
           {filtered === null &&
             Array.from({ length: 6 }).map((_, i) => (

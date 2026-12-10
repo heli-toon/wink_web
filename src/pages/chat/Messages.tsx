@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
-import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
+import { api, ApiError } from "@/lib/api";
+import { getSocket } from "@/lib/socket";
 import { useAuth } from "@/store/auth";
 import { PageHeader } from "@/components/wink/PageHeader";
 import { EmptyState } from "@/components/wink/EmptyState";
@@ -10,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { initials, timeAgo } from "@/lib/format";
 import { Send, MessagesSquare, ArrowLeft, ShieldCheck, Lock } from "lucide-react";
-import { MOCK_CONVERSATIONS, MOCK_MESSAGES } from "@/lib/mockData";
+import { toast } from "sonner";
 
 interface Conv {
   id: string;
@@ -21,6 +22,7 @@ interface Conv {
   task?: { title: string } | null;
   other?: { id: string; display_name: string | null; avatar_url: string | null } | null;
 }
+
 interface Msg {
   id: string;
   conversation_id: string;
@@ -40,35 +42,13 @@ export default function Messages() {
 
   useEffect(() => {
     if (!user) return;
-    (async () => {
-      try {
-        const { data } = await supabase
-          .from("conversations")
-          .select("id, task_id, poster_id, worker_id, last_message_at, tasks(title)")
-          .or(`poster_id.eq.${user.id},worker_id.eq.${user.id}`)
-          .order("last_message_at", { ascending: false });
-        const list = (data ?? []) as any[];
-        if (list.length === 0) {
-          setConvs(MOCK_CONVERSATIONS as any);
-          return;
-        }
-        const ids = Array.from(new Set(list.map((c) => (c.poster_id === user.id ? c.worker_id : c.poster_id))));
-        const { data: profs } = await supabase
-          .from("profiles")
-          .select("id,display_name,avatar_url")
-          .in("id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]);
-        const profMap = new Map((profs ?? []).map((p: any) => [p.id, p]));
-        setConvs(
-          list.map((c: any) => ({
-            ...c,
-            task: c.tasks,
-            other: profMap.get(c.poster_id === user.id ? c.worker_id : c.poster_id) ?? null,
-          }))
-        );
-      } catch {
-        setConvs(MOCK_CONVERSATIONS as any);
-      }
-    })();
+    api
+      .get<Conv[]>("/conversations")
+      .then((list) => setConvs(list))
+      .catch((err) => {
+        toast.error(err instanceof ApiError ? err.message : "Failed to load conversations");
+        setConvs([]);
+      });
   }, [user]);
 
   useEffect(() => {
@@ -79,40 +59,40 @@ export default function Messages() {
       setMessages([]);
       return;
     }
-    let active = true;
-    (async () => {
-      try {
-        const { data } = await supabase
-          .from("messages")
-          .select("*")
-          .eq("conversation_id", conversationId)
-          .order("created_at");
-        if (active) {
-          if (!data || data.length === 0) {
-            setMessages(MOCK_MESSAGES[conversationId] || []);
-          } else {
-            setMessages((data ?? []) as Msg[]);
-          }
-        }
-      } catch {
-        if (active) setMessages(MOCK_MESSAGES[conversationId] || []);
-      }
-    })();
 
-    if (isSupabaseConfigured) {
-      const channel = supabase
-        .channel(`conv:${conversationId}`)
-        .on(
-          "postgres_changes",
-          { event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${conversationId}` },
-          (payload) => setMessages((m) => [...m, payload.new as Msg])
-        )
-        .subscribe();
+    let active = true;
+    api
+      .get<Msg[]>(`/conversations/${conversationId}/messages`)
+      .then((data) => {
+        if (active) setMessages(data);
+        void api.post(`/conversations/${conversationId}/read`).catch(() => {});
+      })
+      .catch(() => {
+        if (active) setMessages([]);
+      });
+
+    const socket = getSocket();
+    if (socket) {
+      socket.emit("conversation:join", conversationId);
+      const onNewMessage = (incoming: Msg) => {
+        if (incoming.conversation_id !== conversationId) return;
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === incoming.id)) return prev;
+          return [...prev, incoming];
+        });
+      };
+      socket.on("message:new", onNewMessage);
+
       return () => {
         active = false;
-        supabase.removeChannel(channel);
+        socket.emit("conversation:leave", conversationId);
+        socket.off("message:new", onNewMessage);
       };
     }
+
+    return () => {
+      active = false;
+    };
   }, [conversationId, convs, nav]);
 
   useEffect(() => {
@@ -124,8 +104,10 @@ export default function Messages() {
     if (!user || !conversationId || !body.trim()) return;
     const text = body.trim();
     setBody("");
+
+    const tmpId = `tmp-${Date.now()}`;
     const optimistic: Msg = {
-      id: `tmp-${Date.now()}`,
+      id: tmpId,
       conversation_id: conversationId,
       sender_id: user.id,
       body: text,
@@ -133,13 +115,12 @@ export default function Messages() {
     };
     setMessages((m) => [...m, optimistic]);
 
-    if (!isSupabaseConfigured) return;
-
-    const { error } = await supabase
-      .from("messages")
-      .insert({ conversation_id: conversationId, sender_id: user.id, body: text });
-    if (error) {
-      console.warn("Message send error:", error);
+    try {
+      const saved = await api.post<Msg>(`/conversations/${conversationId}/messages`, { body: text });
+      setMessages((prev) => prev.map((m) => (m.id === tmpId ? saved : m)));
+    } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== tmpId));
+      toast.error(err instanceof ApiError ? err.message : "Failed to send message");
     }
   };
 
@@ -154,7 +135,6 @@ export default function Messages() {
 
       <div className="px-4 pb-12 md:px-8">
         <div className="grid gap-4 md:grid-cols-[320px_1fr] lg:grid-cols-[360px_1fr]">
-          {/* Conversation List */}
           <div
             className={`rounded-2xl border border-border bg-card overflow-hidden shadow-xs ${
               conversationId ? "hidden md:block" : "block"
@@ -219,7 +199,6 @@ export default function Messages() {
             </div>
           </div>
 
-          {/* Active Thread Panel */}
           <div
             className={`flex h-[75vh] flex-col rounded-2xl border border-border bg-card shadow-xs overflow-hidden ${
               !conversationId ? "hidden md:flex" : "flex"
@@ -235,7 +214,6 @@ export default function Messages() {
               </div>
             ) : (
               <>
-                {/* Thread Header */}
                 <div className="flex items-center justify-between border-b border-border/80 px-4 py-3 bg-card">
                   <div className="flex items-center gap-3 min-w-0">
                     <Button
@@ -276,7 +254,6 @@ export default function Messages() {
                   </div>
                 </div>
 
-                {/* Escrow advisory warning */}
                 <div className="bg-primary/5 border-b border-primary/10 px-4 py-2 text-[11px] text-foreground/80 flex items-center gap-2">
                   <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0" />
                   <span>
@@ -284,7 +261,6 @@ export default function Messages() {
                   </span>
                 </div>
 
-                {/* Messages Body */}
                 <div className="flex-1 space-y-3.5 overflow-y-auto p-4 sm:p-5">
                   {messages.map((m) => {
                     const mine = m.sender_id === user?.id;
@@ -312,7 +288,6 @@ export default function Messages() {
                   <div ref={messagesEndRef} />
                 </div>
 
-                {/* Message Input */}
                 <form onSubmit={send} className="flex items-center gap-2 border-t border-border/80 p-3 bg-card">
                   <Input
                     value={body}

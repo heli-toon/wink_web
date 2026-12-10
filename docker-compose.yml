@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: wink_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wink
+      POSTGRES_PASSWORD: wink_dev_password
+      POSTGRES_DB: wink_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - wink_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wink -d wink_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  adminer:
+    image: adminer:4
+    container_name: wink_adminer
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8081:8080"
+
+volumes:
+  wink_pg_data:

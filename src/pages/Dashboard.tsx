@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { api } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 import { PageHeader } from "@/components/wink/PageHeader";
 import { TaskCard, type TaskCardData } from "@/components/wink/TaskCard";
@@ -9,7 +9,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Plus, ListTodo, Briefcase, Star, ShieldCheck, Compass, CheckCircle2 } from "lucide-react";
-import { MOCK_TASKS } from "@/lib/mockData";
+import { toast } from "sonner";
+
+interface MyTasksResponse {
+  posted: TaskCardData[];
+  working: TaskCardData[];
+  bookmarked: TaskCardData[];
+}
 
 export default function Dashboard() {
   const { user, profile } = useAuth();
@@ -19,28 +25,17 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (!user) return;
-    (async () => {
-      const sel =
-        "id,title,description,price,currency,type,category,location_label,status,created_at, posted_by, profiles:posted_by(display_name,avatar_url,average_rating)";
-      const [{ data: a }, { data: b }] = await Promise.all([
-        supabase.from("tasks").select(sel).eq("posted_by", user.id).order("created_at", { ascending: false }),
-        supabase.from("tasks").select(sel).eq("accepted_by", user.id).order("created_at", { ascending: false }),
-      ]);
-      const postedList = ((a ?? []) as any).map((d: any) => ({ ...d, poster: d.profiles }));
-      const workingList = ((b ?? []) as any).map((d: any) => ({ ...d, poster: d.profiles }));
-
-      if (postedList.length === 0 && (!a || localStorage.getItem("wink_demo_session") === "true")) {
-        setPosted(MOCK_TASKS.slice(0, 2));
-      } else {
-        setPosted(postedList);
-      }
-
-      if (workingList.length === 0 && (!b || localStorage.getItem("wink_demo_session") === "true")) {
-        setWorking(MOCK_TASKS.slice(2, 4));
-      } else {
-        setWorking(workingList);
-      }
-    })();
+    api
+      .get<MyTasksResponse>("/tasks/mine")
+      .then((res) => {
+        setPosted(res.posted);
+        setWorking(res.working);
+      })
+      .catch((err) => {
+        toast.error(err instanceof Error ? err.message : "Failed to load dashboard");
+        setPosted([]);
+        setWorking([]);
+      });
   }, [user]);
 
   const firstName = profile?.display_name?.split(" ")[0] ?? "there";
@@ -65,7 +60,6 @@ export default function Dashboard() {
       />
 
       <div className="px-4 md:px-8 space-y-8">
-        {/* Metric Overview */}
         <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-border bg-card p-5 shadow-xs">
             <div className="flex items-center justify-between">
@@ -101,7 +95,7 @@ export default function Dashboard() {
               </div>
             </div>
             <div className="mt-3 font-display text-2xl font-bold text-foreground flex items-center gap-1.5">
-              {profile?.average_rating ? Number(profile.average_rating).toFixed(1) : "5.0"}
+              {profile?.average_rating ? Number(profile.average_rating).toFixed(1) : "0.0"}
               <span className="text-xs font-medium text-muted-foreground">/ 5.0</span>
             </div>
             <div className="mt-1 text-xs text-muted-foreground flex items-center gap-1">
@@ -123,7 +117,6 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Tabbed Activity */}
         <Tabs defaultValue="posted" className="space-y-6">
           <TabsList className="bg-secondary p-1 rounded-xl">
             <TabsTrigger value="posted" className="rounded-lg text-xs font-semibold data-[state=active]:bg-card">

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { useParams, useNavigate, Link } from "react-router-dom";
-import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
+import { useParams, useNavigate } from "react-router-dom";
+import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -20,12 +20,29 @@ import {
   ArrowLeft,
   ShieldCheck,
   Lock,
-  Clock,
   Send,
-  AlertCircle
+  CreditCard,
 } from "lucide-react";
 import { toast } from "sonner";
-import { MOCK_TASKS, DEMO_PROFILE } from "@/lib/mockData";
+
+interface Profile {
+  id: string;
+  display_name: string | null;
+  avatar_url: string | null;
+  average_rating: number | null;
+  review_count: number | null;
+  is_verified?: boolean;
+}
+
+interface Req {
+  id: string;
+  requester_id: string;
+  message: string | null;
+  proposed_price: number | null;
+  status: string;
+  created_at: string;
+  profiles?: Profile | null;
+}
 
 interface Task {
   id: string;
@@ -40,22 +57,8 @@ interface Task {
   created_at: string;
   posted_by: string;
   accepted_by: string | null;
-}
-interface Profile {
-  id: string;
-  display_name: string | null;
-  avatar_url: string | null;
-  average_rating: number | null;
-  review_count: number | null;
-}
-interface Req {
-  id: string;
-  requester_id: string;
-  message: string | null;
-  proposed_price: number | null;
-  status: string;
-  created_at: string;
-  profiles?: Profile | null;
+  poster: Profile | null;
+  requests: Req[];
 }
 
 export default function TaskDetail() {
@@ -68,83 +71,29 @@ export default function TaskDetail() {
   const [myReq, setMyReq] = useState<Req | null>(null);
   const [msg, setMsg] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [paying, setPaying] = useState(false);
 
   const load = async () => {
     if (!id) return;
     try {
-      const { data: t } = await supabase.from("tasks").select("*").eq("id", id).maybeSingle();
-      if (!t) {
-        const mock = MOCK_TASKS.find((x) => x.id === id) || MOCK_TASKS[0];
-        if (mock) {
-          setTask({
-            ...mock,
-            posted_by: "demo-poster-1",
-            accepted_by: null,
-          } as any);
-          setPoster({
-            id: "demo-poster-1",
-            display_name: mock.poster?.display_name ?? "Ama Serwaa",
-            avatar_url: mock.poster?.avatar_url ?? null,
-            average_rating: mock.poster?.average_rating ?? 4.9,
-            review_count: 8,
-          });
-          setRequests([
-            {
-              id: "req-1",
-              requester_id: "demo-user-1",
-              message: "I specialize in this trade and have the required tools and transportation ready. Can begin immediately.",
-              proposed_price: mock.price,
-              status: "pending",
-              created_at: new Date(Date.now() - 1000 * 60 * 20).toISOString(),
-              profiles: DEMO_PROFILE as any,
-            },
-          ]);
-          setMyReq({
-            id: "req-1",
-            requester_id: user?.id ?? "demo-user-1",
-            message: "I specialize in this trade and have the required tools and transportation ready. Can begin immediately.",
-            proposed_price: mock.price,
-            status: "pending",
-            created_at: new Date(Date.now() - 1000 * 60 * 20).toISOString(),
-            profiles: DEMO_PROFILE as any,
-          });
-        }
-        return;
-      }
-      setTask(t as Task);
-      const { data: p } = await supabase
-        .from("profiles")
-        .select("id,display_name,avatar_url,average_rating,review_count")
-        .eq("id", t.posted_by)
-        .maybeSingle();
-      setPoster(p as Profile);
-      const { data: r } = await supabase
-        .from("task_requests")
-        .select("*, profiles:requester_id(id,display_name,avatar_url,average_rating,review_count)")
-        .eq("task_id", id)
-        .order("created_at", { ascending: false });
-      const reqs = (r ?? []) as Req[];
+      const data = await api.get<Task>(`/tasks/${id}`);
+      setTask(data);
+      setPoster(data.poster);
+      const reqs = data.requests ?? [];
       setRequests(reqs);
       setMyReq(reqs.find((x) => x.requester_id === user?.id) ?? null);
-    } catch {
-      const mock = MOCK_TASKS.find((x) => x.id === id) || MOCK_TASKS[0];
-      setTask(mock as any);
-      setPoster({
-        id: "demo-poster-1",
-        display_name: mock?.poster?.display_name ?? "Ama Serwaa",
-        avatar_url: mock?.poster?.avatar_url ?? null,
-        average_rating: 4.9,
-        review_count: 8,
-      });
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to load task");
     }
   };
 
   useEffect(() => {
     load();
-    /* eslint-disable-next-line */
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, user?.id]);
 
-  const isOwner = task && user && (task.posted_by === user.id || (task.posted_by === "demo-poster-1" && user.id === "demo-poster-1"));
+  const isOwner = Boolean(task && user && task.posted_by === user.id);
+  const isWorker = Boolean(task && user && task.accepted_by === user.id);
 
   const sendRequest = async () => {
     if (!user || !task) {
@@ -152,105 +101,68 @@ export default function TaskDetail() {
       return;
     }
     setSubmitting(true);
-    if (!isSupabaseConfigured) {
+    try {
+      await api.post(`/tasks/${task.id}/requests`, { message: msg || null });
+      toast.success("Proposal submitted successfully");
+      setMsg("");
+      await load();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to submit proposal");
+    } finally {
       setSubmitting(false);
-      const newReq: Req = {
-        id: `req-${Date.now()}`,
-        requester_id: user.id,
-        message: msg || null,
-        proposed_price: task.price,
-        status: "pending",
-        created_at: new Date().toISOString(),
-        profiles: DEMO_PROFILE as any,
-      };
-      setRequests((prev) => [newReq, ...prev]);
-      setMyReq(newReq);
-      toast.success("Proposal submitted successfully (Demo mode)");
-      setMsg("");
-      return;
     }
-
-    const { error } = await supabase
-      .from("task_requests")
-      .insert({ task_id: task.id, requester_id: user.id, message: msg || null });
-    setSubmitting(false);
-    if (error) {
-      const newReq: Req = {
-        id: `req-${Date.now()}`,
-        requester_id: user.id,
-        message: msg || null,
-        proposed_price: task.price,
-        status: "pending",
-        created_at: new Date().toISOString(),
-        profiles: DEMO_PROFILE as any,
-      };
-      setRequests((prev) => [newReq, ...prev]);
-      setMyReq(newReq);
-      toast.success("Proposal submitted (Demo mode)");
-      setMsg("");
-      return;
-    }
-    toast.success("Proposal submitted successfully");
-    setMsg("");
-    load();
   };
 
   const decide = async (req: Req, accept: boolean) => {
     if (!task) return;
-    if (!isSupabaseConfigured) {
-      setRequests((prev) =>
-        prev.map((r) => (r.id === req.id ? { ...r, status: accept ? "accepted" : "rejected" } : r))
-      );
+    try {
+      await api.patch(`/requests/${req.id}/decide`, { decision: accept ? "accept" : "reject" });
       if (accept) {
-        setTask((prev) => (prev ? { ...prev, status: "in_progress", accepted_by: req.requester_id } : prev));
-        toast.success("Proposal accepted — Escrow funded & chat opened (Demo mode)");
-        nav("/messages");
+        toast.success("Proposal accepted — Fund escrow to start work");
       } else {
         toast.success("Proposal declined");
       }
-      return;
+      await load();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to update proposal");
     }
+  };
 
-    const { error } = await supabase
-      .from("task_requests")
-      .update({ status: accept ? "accepted" : "rejected" })
-      .eq("id", req.id);
-    if (error) return toast.error(error.message);
-
-    if (accept) {
-      const { data: conv } = await supabase
-        .from("conversations")
-        .insert({
-          task_id: task.id,
-          poster_id: task.posted_by,
-          worker_id: req.requester_id,
-        })
-        .select("id")
-        .single();
-      await supabase
-        .from("tasks")
-        .update({ status: "in_progress", accepted_by: req.requester_id, accepted_request_id: req.id })
-        .eq("id", task.id);
-      toast.success("Proposal accepted — Escrow locked & chat opened");
-      if (conv) nav(`/messages`);
-      else load();
-      return;
+  const fundEscrow = async () => {
+    if (!task) return;
+    setPaying(true);
+    try {
+      const res = await api.post<{ authorizationUrl: string }>("/payments/paystack/initialize", {
+        taskId: task.id,
+        callbackUrl: `${window.location.origin}/tasks/${task.id}`,
+      });
+      window.location.href = res.authorizationUrl;
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to initialize Paystack checkout");
+      setPaying(false);
     }
-    toast.success("Proposal declined");
-    load();
+  };
+
+  const submitWork = async () => {
+    if (!task) return;
+    try {
+      await api.post(`/tasks/${task.id}/submit`);
+      toast.success("Work submitted for client review (72h auto-release timer started)");
+      await load();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to submit work");
+    }
   };
 
   const markComplete = async () => {
     if (!task) return;
-    if (!isSupabaseConfigured) {
-      setTask((prev) => (prev ? { ...prev, status: "completed" } : prev));
-      toast.success("Task completed — Escrow released (Demo mode)");
-      return;
+    try {
+      await api.post(`/payments/tasks/${task.id}/complete`);
+      toast.success("Task marked complete — Escrow credited to specialist wallet");
+      await load();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to release escrow");
     }
-    const { error } = await supabase.from("tasks").update({ status: "completed" }).eq("id", task.id);
-    if (error) return toast.error(error.message);
-    toast.success("Task marked complete — Escrow payment released to specialist");
-    load();
   };
 
   if (task === null) {
@@ -265,10 +177,16 @@ export default function TaskDetail() {
 
   const statusLabel = () => {
     switch (task.status) {
+      case "awaiting_payment":
+        return <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30">Awaiting Escrow Payment</Badge>;
       case "in_progress":
         return <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30">In Progress · Escrow Locked</Badge>;
+      case "submitted_for_review":
+        return <Badge className="bg-blue-500/15 text-blue-700 dark:text-blue-400 border-blue-500/30">Submitted for Review</Badge>;
       case "completed":
         return <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30">Completed & Settled</Badge>;
+      case "disputed":
+        return <Badge variant="destructive">Disputed · Escrow Frozen</Badge>;
       case "cancelled":
         return <Badge variant="destructive">Cancelled</Badge>;
       default:
@@ -278,7 +196,6 @@ export default function TaskDetail() {
 
   return (
     <div className="container max-w-4xl py-8 md:py-12 space-y-6">
-      {/* Back button */}
       <div>
         <Button
           variant="ghost"
@@ -291,7 +208,6 @@ export default function TaskDetail() {
       </div>
 
       <div className="grid gap-6 md:grid-cols-12">
-        {/* Main Task Description */}
         <div className="md:col-span-8 space-y-6">
           <div className="rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-8">
             <div className="flex flex-wrap items-center justify-between gap-3 text-xs pb-4 border-b border-border/70">
@@ -326,7 +242,6 @@ export default function TaskDetail() {
 
             <Separator className="my-6" />
 
-            {/* Budget & Action Row */}
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <div className="text-xs font-medium text-muted-foreground">Agreed Escrow Budget</div>
@@ -335,21 +250,35 @@ export default function TaskDetail() {
                 </div>
               </div>
 
-              {isOwner && task.status === "in_progress" && (
-                <Button onClick={markComplete} className="shadow-sm bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">
-                  <Check className="mr-2 h-4 w-4" /> Approve & Release Escrow
-                </Button>
-              )}
+              <div className="flex flex-wrap gap-2">
+                {isOwner && task.status === "awaiting_payment" && (
+                  <Button onClick={fundEscrow} disabled={paying} className="shadow-sm font-semibold">
+                    {paying ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CreditCard className="mr-2 h-4 w-4" />}
+                    Fund Escrow via Paystack
+                  </Button>
+                )}
 
-              {task.status === "in_progress" && (
-                <Button variant="outline" onClick={() => nav("/messages")} className="bg-card font-semibold">
-                  <MessageSquare className="mr-2 h-4 w-4 text-primary" /> Open Message Thread
-                </Button>
-              )}
+                {isWorker && task.status === "in_progress" && (
+                  <Button onClick={submitWork} className="shadow-sm font-semibold">
+                    <Check className="mr-2 h-4 w-4" /> Submit Work for Review
+                  </Button>
+                )}
+
+                {isOwner && ["in_progress", "submitted_for_review"].includes(task.status) && (
+                  <Button onClick={markComplete} className="shadow-sm bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">
+                    <Check className="mr-2 h-4 w-4" /> Approve & Release Escrow
+                  </Button>
+                )}
+
+                {(isOwner || isWorker) && ["awaiting_payment", "in_progress", "submitted_for_review"].includes(task.status) && (
+                  <Button variant="outline" onClick={() => nav("/messages")} className="bg-card font-semibold">
+                    <MessageSquare className="mr-2 h-4 w-4 text-primary" /> Open Message Thread
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Proposals / Bids Panel */}
           {isOwner ? (
             <div className="rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-8">
               <div className="flex items-center justify-between">
@@ -362,7 +291,7 @@ export default function TaskDetail() {
               <div className="mt-6 space-y-4">
                 {requests.length === 0 && (
                   <div className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-                    No proposals submitted yet. Verified specialists in this category will receive your job alert shortly.
+                    No proposals submitted yet.
                   </div>
                 )}
 
@@ -410,7 +339,7 @@ export default function TaskDetail() {
                             onClick={() => decide(r, true)}
                             className="bg-primary text-primary-foreground font-semibold text-xs h-8"
                           >
-                            <Check className="mr-1.5 h-3.5 w-3.5" /> Accept Proposal & Fund Escrow
+                            <Check className="mr-1.5 h-3.5 w-3.5" /> Accept Proposal
                           </Button>
                           <Button
                             size="sm"
@@ -442,7 +371,7 @@ export default function TaskDetail() {
                     <Check className="h-4 w-4" /> Proposal Active
                   </div>
                   <div className="mt-1 text-xs text-muted-foreground">
-                    Your proposal is under review by the client (Status: <strong className="capitalize text-foreground">{myReq.status}</strong>). You will be notified via messaging once accepted.
+                    Your proposal is under review by the client (Status: <strong className="capitalize text-foreground">{myReq.status}</strong>).
                   </div>
                 </div>
               ) : (
@@ -473,9 +402,7 @@ export default function TaskDetail() {
           ) : null}
         </div>
 
-        {/* Sidebar: Poster Info & Escrow Reassurance */}
         <aside className="md:col-span-4 space-y-4">
-          {/* Client Profile Card */}
           <div className="rounded-2xl border border-border bg-card p-5 shadow-sm space-y-4">
             <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
               Client Information
@@ -493,8 +420,8 @@ export default function TaskDetail() {
                 </div>
                 <div className="flex items-center gap-1 text-xs text-muted-foreground mt-0.5">
                   <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
-                  <span className="font-semibold text-foreground">{Number(poster?.average_rating ?? 5.0).toFixed(1)}</span>
-                  <span>· {poster?.review_count ?? 1} reviews</span>
+                  <span className="font-semibold text-foreground">{Number(poster?.average_rating ?? 0).toFixed(1)}</span>
+                  <span>· {poster?.review_count ?? 0} reviews</span>
                 </div>
               </div>
             </div>
@@ -502,23 +429,20 @@ export default function TaskDetail() {
             <div className="rounded-xl bg-secondary/50 p-3 text-xs text-muted-foreground space-y-1.5">
               <div className="flex items-center justify-between">
                 <span>Identity verified:</span>
-                <strong className="text-emerald-600 dark:text-emerald-400 font-semibold">Yes</strong>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>Member since:</span>
-                <span className="text-foreground font-medium">Recent</span>
+                <strong className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                  {poster?.is_verified ? "Yes" : "Pending"}
+                </strong>
               </div>
             </div>
           </div>
 
-          {/* Escrow Guarantee Box */}
           <div className="rounded-2xl border border-primary/20 bg-primary/5 p-5 shadow-xs space-y-3">
             <div className="flex items-center gap-2 text-primary font-bold text-sm">
               <Lock className="h-4 w-4" />
               Paystack Escrow Protection
             </div>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              Funds are deposited into secure escrow before work starts. The client inspects the job before releasing payment, and the specialist is guaranteed payout upon satisfactory delivery.
+              Funds are deposited into secure escrow before work starts. The client inspects the job before releasing payment (or 72 hours after submission if undisputed).
             </p>
           </div>
         </aside>

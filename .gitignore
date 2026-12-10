@@ -23,3 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 .env
+server/.env
+server/logs
+server/uploads
+server/dist
+server/node_modules

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
+import { api, ApiError } from "@/lib/api";
+import { formatPrice } from "@/lib/format";
 import { PageHeader } from "@/components/wink/PageHeader";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -10,7 +11,6 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
-import { MOCK_TASKS, MOCK_BLOG_POSTS, DEMO_PROFILE } from "@/lib/mockData";
 
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
@@ -18,62 +18,86 @@ export default function Admin() {
   const [users, setUsers] = useState<any[] | null>(null);
   const [tasks, setTasks] = useState<any[] | null>(null);
   const [posts, setPosts] = useState<any[] | null>(null);
+  const [errorLogs, setErrorLogs] = useState<any[] | null>(null);
   const [editing, setEditing] = useState<any>({ slug: "", title: "", excerpt: "", content: "", cover_url: "", published: false });
 
   const refresh = async () => {
     try {
-      const [u, t, p] = await Promise.all([
-        supabase.from("profiles").select("id,display_name,username,average_rating,review_count,created_at").order("created_at", { ascending: false }).limit(50),
-        supabase.from("tasks").select("id,title,status,price,created_at,posted_by").order("created_at", { ascending: false }).limit(50),
-        supabase.from("blog_posts").select("*").order("created_at", { ascending: false }),
+      const [u, t, p, e] = await Promise.all([
+        api.get<any[]>("/admin/users"),
+        api.get<any[]>("/admin/tasks"),
+        api.get<any[]>("/admin/blog"),
+        api.get<any[]>("/admin/error-logs"),
       ]);
-      setUsers((u.data && u.data.length > 0) ? u.data : [DEMO_PROFILE]);
-      setTasks((t.data && t.data.length > 0) ? t.data : MOCK_TASKS);
-      setPosts((p.data && p.data.length > 0) ? p.data : MOCK_BLOG_POSTS);
-    } catch {
-      setUsers([DEMO_PROFILE]);
-      setTasks(MOCK_TASKS);
-      setPosts(MOCK_BLOG_POSTS);
+      setUsers(u);
+      setTasks(t);
+      setPosts(p);
+      setErrorLogs(e);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to load admin data");
+      setUsers([]);
+      setTasks([]);
+      setPosts([]);
+      setErrorLogs([]);
     }
   };
   useEffect(() => { refresh(); }, []);
 
   const savePost = async () => {
-    const payload = { ...editing, slug: editing.slug || slugify(editing.title), published_at: editing.published ? new Date().toISOString() : null };
+    const payload = {
+      title: editing.title,
+      slug: editing.slug || slugify(editing.title),
+      excerpt: editing.excerpt || null,
+      content: editing.content,
+      coverUrl: editing.cover_url || null,
+      published: Boolean(editing.published),
+    };
     if (!payload.title || !payload.content) return toast.error("Title and content required");
 
-    if (!isSupabaseConfigured) {
-      toast.success("Post saved (Demo mode)");
-      setPosts((prev) => [{ ...payload, id: editing.id || `post-${Date.now()}` }, ...(prev ?? [])]);
+    try {
+      if (editing.id) {
+        await api.patch(`/admin/blog/${editing.id}`, payload);
+      } else {
+        await api.post("/admin/blog", payload);
+      }
+      toast.success("Saved");
       setEditing({ slug: "", title: "", excerpt: "", content: "", cover_url: "", published: false });
-      return;
+      refresh();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to save post");
     }
-
-    const { error } = editing.id
-      ? await supabase.from("blog_posts").update(payload).eq("id", editing.id)
-      : await supabase.from("blog_posts").insert(payload);
-    if (error) return toast.error(error.message);
-    toast.success("Saved");
-    setEditing({ slug: "", title: "", excerpt: "", content: "", cover_url: "", published: false });
-    refresh();
   };
 
   const delPost = async (id: string) => {
-    const { error } = await supabase.from("blog_posts").delete().eq("id", id);
-    if (error) return toast.error(error.message);
-    toast.success("Deleted");
-    refresh();
+    try {
+      await api.delete(`/admin/blog/${id}`);
+      toast.success("Deleted");
+      refresh();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to delete post");
+    }
+  };
+
+  const resolveError = async (id: string) => {
+    try {
+      await api.patch(`/admin/error-logs/${id}/resolve`);
+      toast.success("Error marked resolved");
+      refresh();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to resolve error");
+    }
   };
 
   return (
     <div>
-      <PageHeader title="Admin" subtitle="Manage users, tasks, and blog content." />
+      <PageHeader title="Admin" subtitle="Manage users, tasks, blog content, and system error logs." />
       <div className="px-4 pb-12 md:px-8">
         <Tabs defaultValue="users">
           <TabsList>
             <TabsTrigger value="users">Users</TabsTrigger>
             <TabsTrigger value="tasks">Tasks</TabsTrigger>
             <TabsTrigger value="blog">Blog</TabsTrigger>
+            <TabsTrigger value="errors">Error Logs</TabsTrigger>
           </TabsList>
 
           <TabsContent value="users" className="mt-4 rounded-2xl border border-border bg-card">
@@ -87,7 +111,7 @@ export default function Admin() {
           <TabsContent value="tasks" className="mt-4 rounded-2xl border border-border bg-card">
             {tasks === null ? <Skeleton className="m-4 h-40" /> : (
               <Table><TableHeader><TableRow><TableHead>Title</TableHead><TableHead>Status</TableHead><TableHead>Price</TableHead><TableHead>Created</TableHead></TableRow></TableHeader>
-                <TableBody>{tasks.map((t) => <TableRow key={t.id}><TableCell className="max-w-xs truncate">{t.title}</TableCell><TableCell className="capitalize">{t.status}</TableCell><TableCell>GH₵{Number(t.price).toLocaleString()}</TableCell><TableCell>{new Date(t.created_at).toLocaleDateString()}</TableCell></TableRow>)}</TableBody>
+                <TableBody>{tasks.map((t) => <TableRow key={t.id}><TableCell className="max-w-xs truncate">{t.title}</TableCell><TableCell className="capitalize">{t.status.replace(/_/g, " ")}</TableCell><TableCell>{formatPrice(Number(t.price), t.currency || "GHS")}</TableCell><TableCell>{new Date(t.created_at).toLocaleDateString()}</TableCell></TableRow>)}</TableBody>
               </Table>
             )}
           </TabsContent>
@@ -121,6 +145,39 @@ export default function Admin() {
                 {editing.id && <Button variant="outline" onClick={() => setEditing({ slug: "", title: "", excerpt: "", content: "", cover_url: "", published: false })}>Clear</Button>}
               </div>
             </div>
+          </TabsContent>
+
+          <TabsContent value="errors" className="mt-4 rounded-2xl border border-border bg-card">
+            {errorLogs === null ? <Skeleton className="m-4 h-40" /> : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Source</TableHead>
+                    <TableHead>Code</TableHead>
+                    <TableHead>Message</TableHead>
+                    <TableHead>Path</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead></TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {errorLogs.map((e) => (
+                    <TableRow key={e.id}>
+                      <TableCell className="uppercase text-xs font-semibold">{e.source}</TableCell>
+                      <TableCell className="text-xs font-mono">{e.errorCode || "ERR"}</TableCell>
+                      <TableCell className="max-w-sm truncate text-xs">{e.message}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{e.httpMethod} {e.httpPath}</TableCell>
+                      <TableCell className="text-xs">{e.resolved ? "Resolved" : "Open"}</TableCell>
+                      <TableCell className="text-right">
+                        {!e.resolved && (
+                          <Button size="sm" variant="outline" onClick={() => resolveError(e.id)}>Resolve</Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
           </TabsContent>
         </Tabs>
       </div>

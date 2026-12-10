@@ -4,18 +4,24 @@ import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/store/auth";
-import { supabase } from "@/integrations/supabase/client";
+import { api, clearAuthTokens, getRefreshToken } from "@/lib/api";
 import { initials } from "@/lib/format";
 import { useNavigate, NavLink } from "react-router-dom";
 
 export const AppHeader = () => {
   const { profile, user, isAdmin, reset } = useAuth();
   const nav = useNavigate();
+
   const signOut = async () => {
-    localStorage.removeItem("wink_demo_session");
+    const refreshToken = getRefreshToken();
     try {
-      await supabase.auth.signOut();
-    } catch {}
+      if (refreshToken) {
+        await api.post("/auth/logout", { refreshToken });
+      }
+    } catch {
+      // Clear local session regardless of network failure
+    }
+    clearAuthTokens();
     reset();
     nav("/");
   };
